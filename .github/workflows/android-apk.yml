@@ -1,0 +1,93 @@
+
+name: Build DEVINE FON ROULETTE v20 Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate Android source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PROJECT_DIR=""
+
+          if [[ -f "package.json" && -d "www" ]]; then
+            PROJECT_DIR="."
+          else
+            while IFS= read -r file; do
+              dir="$(dirname "$file")"
+              if [[ -d "$dir/www" && -f "$dir/capacitor.config.json" ]]; then
+                PROJECT_DIR="$dir"
+                break
+              fi
+            done < <(find . -name package.json -not -path '*/node_modules/*')
+          fi
+
+          if [[ -z "$PROJECT_DIR" ]]; then
+            echo "ERROR: Capacitor project not found."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Using project: $PROJECT_DIR"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Android SDK
+        run: |
+          set -euo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Install dependencies
+        run: |
+          cd "$PROJECT_DIR"
+          npm install
+
+      - name: Prepare Android project
+        run: |
+          cd "$PROJECT_DIR"
+          if [[ ! -d android ]]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          bash scripts/apply-android-branding.sh
+
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DEVINE-FON-ROULETTE-v20-ANDROID-APK
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+          
