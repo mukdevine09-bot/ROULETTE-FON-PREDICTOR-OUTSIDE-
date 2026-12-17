@@ -16,11 +16,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download repository
+
+      # 1. Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Extract ZIP and find Android source
+      # 2. Extract ZIP and locate Android source
       - name: Extract and locate Android source
         shell: bash
         run: |
@@ -28,20 +29,27 @@ jobs:
 
           SEARCH_ROOT="$GITHUB_WORKSPACE"
 
-          if [[ ! -f "source/devine-fon-android/package.json" ]]; then
+          if [[ ! -f "$SEARCH_ROOT/source/devine-fon-android/package.json" ]]; then
 
-            ZIP_FILE=$(find "$GITHUB_WORKSPACE" \
-              -type f -name "*.zip" \
-              -not -path "*/.git/*" | head -n 1 || true)
+            ZIP_FILE=""
+
+            while IFS= read -r -d '' FILE; do
+              ZIP_FILE="$FILE"
+              break
+            done < <(
+              find "$GITHUB_WORKSPACE" \
+                -type f -name "*.zip" \
+                -not -path "*/.git/*" -print0
+            )
 
             if [[ -z "$ZIP_FILE" ]]; then
               echo "ERROR: Source ZIP not found"
               exit 1
             fi
 
-            mkdir -p "$RUNNER_TEMP/devine-extracted"
+            echo "Extracting: $ZIP_FILE"
 
-            echo "Extracting $ZIP_FILE"
+            mkdir -p "$RUNNER_TEMP/devine-extracted"
 
             unzip -q "$ZIP_FILE" \
               -d "$RUNNER_TEMP/devine-extracted"
@@ -78,21 +86,18 @@ jobs:
           echo "Android project found:"
           echo "$PROJECT_DIR"
 
-      # 3. Java
+      # 3. Setup Java without Gradle cache
       - name: Setup Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
-          name: Setup Java
 
-      # 4. Node.js
+      # 4. Setup Node.js without npm cache
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: source/devine-fon-android/package-lock.json
 
       # 5. Configure preinstalled Android SDK
       - name: Configure Android SDK
@@ -108,15 +113,19 @@ jobs:
 
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
-          SDKMANAGER=$(find "$ANDROID_HOME" \
-            -type f -name sdkmanager | head -n 1)
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-          if [[ -z "$SDKMANAGER" ]]; then
-            echo "ERROR: sdkmanager not found"
+          if [[ ! -f "$SDKMANAGER" ]]; then
+            SDKMANAGER=$(find "$ANDROID_HOME" \
+              -type f -name sdkmanager -print -quit)
+          fi
+
+          if [[ -z "$SDKMANAGER" || ! -f "$SDKMANAGER" ]]; then
+            echo "ERROR: Android SDK manager not found"
             exit 1
           fi
 
-          echo "SDK Manager: $SDKMANAGER"
+          echo "Using: $SDKMANAGER"
 
           yes | "$SDKMANAGER" --licenses || true
 
@@ -125,7 +134,7 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-          echo "Android SDK installation complete"
+          echo "Android SDK ready"
 
       # 6. Install project dependencies
       - name: Install dependencies
@@ -163,7 +172,7 @@ jobs:
 
           npx cap sync android
 
-      # 9. Apply app branding
+      # 9. Apply Android branding
       - name: Apply Android branding
         shell: bash
         run: |
@@ -174,10 +183,22 @@ jobs:
           if [[ -f scripts/apply-android-branding.sh ]]; then
             bash scripts/apply-android-branding.sh
           else
-            echo "Branding script not found; skipping"
+            echo "Branding script not found"
           fi
 
-      # 10. Build APK
+      # 10. Verify Android project
+      - name: Verify Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -f "$PROJECT_DIR/android/gradlew"
+          test -f "$PROJECT_DIR/android/settings.gradle" || \
+          test -f "$PROJECT_DIR/android/settings.gradle.kts"
+
+          echo "Android project verification passed"
+
+      # 11. Build Debug APK
       - name: Build Debug APK
         shell: bash
         run: |
@@ -191,7 +212,7 @@ jobs:
             --no-daemon \
             --stacktrace
 
-      # 11. Upload APK
+      # 12. Upload APK
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
