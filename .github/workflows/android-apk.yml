@@ -1,15 +1,11 @@
 
-name: Build DEVINE FON ROULETTE v20 APK
+name: Build DEVINE FON ROULETTE PREDICTOR Android APK
 
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'DEVINE-FON-ROULETTE-v20-ADDITIVE-AI.zip'
-      - '.github/workflows/android-apk.yml'
-
-permissions:
-  contents: read
+    branches:
+      - main
 
 jobs:
   build:
@@ -17,146 +13,96 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download repository files
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Extract the uploaded project ZIP
-      - name: Extract project ZIP
+      - name: Locate Android source
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP_FILE="DEVINE-FON-ROULETTE-v20-ADDITIVE-AI.zip"
-
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP not found in repository root."
-            ls -la
-            exit 1
+          if [[ -f "package.json" && -d "www" ]]; then
+            PROJECT_DIR="."
+          else
+            PROJECT_DIR=$(find . \
+              -type f \
+              -name package.json \
+              -not -path '*/node_modules/*' \
+              -printf '%h\n' |
+              while read -r d; do
+                if [[ -d "$d/www" && -f "$d/capacitor.config.json" ]]; then
+                  echo "$d"
+                fi
+              done | head -n 1)
           fi
 
-          mkdir -p extracted
-          unzip -q "$ZIP_FILE" -d extracted
-
-          PROJECT_DIR="extracted/DEVINE-FON-ROULETTE-v20/source/devine-fon-android"
-
-          if [ ! -f "$PROJECT_DIR/package.json" ]; then
-            echo "ERROR: package.json not found."
-            find extracted -name package.json
-            exit 1
-          fi
-
-          if [ ! -f "$PROJECT_DIR/capacitor.config.json" ]; then
-            echo "ERROR: capacitor.config.json not found."
-            find extracted -name capacitor.config.json
+          if [[ -z "${PROJECT_DIR:-}" ]]; then
+            echo "ERROR: Capacitor project not found"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project found successfully."
+          echo "Using project: $PROJECT_DIR"
 
-      # 3. Install Java
-      - name: Setup Java 21
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
-      # 4. Install Node.js
-      - name: Setup Node.js 22
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: "22"
 
-      # 5. Install Android command-line tools directly
-      - name: Install Android command-line tools
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
-
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          mkdir -p "$RUNNER_TEMP/android-tools"
-
-          TOOL_URL="https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip"
-
-          curl -fL "$TOOL_URL" \
-            -o "$RUNNER_TEMP/android-tools.zip"
-
-          rm -rf "$ANDROID_HOME/cmdline-tools/latest"
-          mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
-
-          unzip -q "$RUNNER_TEMP/android-tools.zip" \
-            -d "$RUNNER_TEMP/android-tools"
-
-          mv "$RUNNER_TEMP/android-tools/cmdline-tools/"* \
-            "$ANDROID_HOME/cmdline-tools/latest/"
-
-          echo "Android command-line tools installed."
-
-      # 6. Install Android SDK packages
       - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
 
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | head -n 1)
 
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
 
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+          "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      # 7. Install project dependencies
-      - name: Install dependencies
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Install dependencies and sync Capacitor
+        shell: bash
         run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR"
+
           npm install
 
-      # 8. Prepare Capacitor Android project
-      - name: Prepare Android project
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          if [ ! -d android ]; then
+          if [[ ! -d android ]]; then
             npx cap add android
           fi
 
           npx cap sync android
 
-      # 9. Apply app branding
-      - name: Apply Android branding
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          if [ -f scripts/apply-android-branding.sh ]; then
-            chmod +x scripts/apply-android-branding.sh
-            bash scripts/apply-android-branding.sh
-          else
-            echo "Branding script not found."
-            exit 1
-          fi
+          bash scripts/apply-android-branding.sh
 
-      # 10. Build APK
-      - name: Build Android APK
-        working-directory: ${{ env.PROJECT_DIR }}/android
+      - name: Build Debug APK
+        shell: bash
         run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR/android"
+
           chmod +x gradlew
+
           ./gradlew assembleDebug
 
-      # 11. Upload APK
-      - name: Upload APK
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: DEVINE-FON-ROULETTE-v20-ANDROID-APK
+          name: DEVINE-FON-ROULETTE-PREDICTOR-APK-v2.0.3
           path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
           
